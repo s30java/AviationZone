@@ -1,0 +1,71 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: aviation-zone
+
+aviation:
+  provider: aviation-api
+  aviation-api:
+    base-url: https://api-v2.aviationapi.com
+    path-template: /v2/charts
+    query-template: airport={icao}&airac=0
+    api-key-header: X-API-Key
+    api-key: ${AVIATION_API_KEY:}
+    bearer-token: ${AVIATION_API_BEARER:}
+    connect-timeout-ms: 3000
+    # Charts payloads can be large; allow time for full JSON download
+    read-timeout-ms: 30000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+  health:
+    circuitbreakers:
+      enabled: true
+
+# Resilience4j property names are fixed by the library; comments describe what each does.
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        # How the "recent history" of calls is measured: last N calls (not last N seconds).
+        sliding-window-type: count_based
+        # Window size: only the last this many outbound calls are used to compute failure rate.
+        sliding-window-size: 32
+        # Minimum calls before the breaker can open: avoids opening on the first few flaky requests.
+        minimum-number-of-calls: 8
+        # Failure-rate threshold (percentage 0–100): open the circuit when this % of calls in the window fail.
+        failure-rate-threshold: 50
+        # How long the circuit stays OPEN before trying half-open (no normal upstream calls during this time).
+        wait-duration-in-open-state: 30s
+        # Trial calls allowed in HALF_OPEN before deciding to close or open again.
+        permitted-number-of-calls-in-half-open-state: 5
+        automatic-transition-from-open-to-half-open-enabled: true
+    instances:
+      aviationApi:
+        base-config: default
+  retry:
+    configs:
+      default:
+        max-attempts: 3
+        wait-duration: 400ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        retry-exceptions:
+          - org.springframework.web.client.ResourceAccessException
+          - com.aviationzone.domain.exception.UpstreamTransientException
+    instances:
+      aviationApi:
+        base-config: default
+
+logging:
+  level:
+    com.aviationzone: INFO
+    io.github.resilience4j: INFO
