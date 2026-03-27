@@ -145,13 +145,11 @@ The service is **stateless**: it validates ICAO (four Latin letters), calls **`A
 | **Infrastructure** | **`AviationApiAirportProvider`** — RestClient, resilience annotations, error mapping |
 | **API** | **`AirportController`**, DTOs (`AirportResponse`, `ChartReferenceResponse`, `ErrorResponse`), **`GlobalExceptionHandler`** |
 
-Swapping providers = new implementation of **`AirportInformationProvider`** + configuration, not a controller rewrite.
-
 ### Resilience behavior
 
-- **HTTP timeouts** — `SimpleClientHttpRequestFactory` on the `RestClient` bean (`AviationClientConfiguration`).
+- **HTTP timeouts** —`RestClient` bean (`AviationClientConfiguration`).
 - **Retry** — `resilience4j.retry.instances.aviationApi` for network failures and **`UpstreamTransientException`** (e.g. upstream **5xx**).
-- **Circuit breaker** — same `aviationApi` instance; when open, **`findByIcaoFallback`** runs and surfaces **`UpstreamUnavailableException`** → **503**.
+- **Circuit breaker** — **`findByIcaoFallback`** runs and surfaces **`UpstreamUnavailableException`** → **503**.
 - **429** — mapped to **`UpstreamRateLimitedException`** → **429**, with optional **`Retry-After`**.
 
 Retries apply to configured exceptions and network issues—not to **404** / **400** outcomes.
@@ -202,12 +200,6 @@ mvn test
 | Timeouts, repeated 5xx, circuit open | **503** | `error: upstream_unavailable` |
 
 
-### Assumptions
-
-- **ICAO-only** lookup; IATA-only search is out of scope.
-- Upstream **may require** an API key and **may change** URL patterns—address via configuration.
-- AviationAPI public docs may vary; the client tolerates common JSON variants and error envelopes.
-
 ### Deliverables
 
 - Maven project with **`Dockerfile`** (build JAR in image, run on JRE).
@@ -217,4 +209,3 @@ mvn test
 
 Parts of the layout, Spring configuration, and HTTP/resilience wiring were produced with AI tooling and then reviewed for compilation, tests, and Java 17 compatibility.
 
-# AviationZone
