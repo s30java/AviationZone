@@ -28,11 +28,7 @@ public class GlobalExceptionHandler {
             InvalidIcaoException ex, HttpServletRequest request) {
         log.info("400 {} — {}", request.getRequestURI(), ex.getMessage());
         return ResponseEntity.badRequest()
-                .body(new ErrorResponse(
-                        "invalid_icao",
-                        ex.getMessage(),
-                        request.getRequestURI(),
-                        null));
+                .body(errorBody("invalid_icao", ex.getMessage(), request.getRequestURI(), null));
     }
 
     @ExceptionHandler({UpstreamUnavailableException.class, UpstreamTransientException.class})
@@ -41,11 +37,7 @@ public class GlobalExceptionHandler {
         metrics.recordUpstreamFailure();
         log.warn("503 on {} — {}", request.getRequestURI(), ex.getMessage());
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                .body(new ErrorResponse(
-                        "upstream_unavailable",
-                        ex.getMessage(),
-                        request.getRequestURI(),
-                        null));
+                .body(errorBody("upstream_unavailable", ex.getMessage(), request.getRequestURI(), null));
     }
 
     @ExceptionHandler(UpstreamRateLimitedException.class)
@@ -54,10 +46,16 @@ public class GlobalExceptionHandler {
         metrics.recordUpstreamFailure();
         log.warn("429 on {} — {}", request.getRequestURI(), ex.getMessage());
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                .body(new ErrorResponse(
-                        "upstream_rate_limited",
-                        ex.getMessage(),
-                        request.getRequestURI(),
-                        ex.getRetryAfter()));
+                .body(
+                        errorBody(
+                                "upstream_rate_limited",
+                                ex.getMessage(),
+                                request.getRequestURI(),
+                                ex.getRetryAfter()));
+    }
+
+    private static ErrorResponse errorBody(
+            String code, String message, String path, String retryAfter) {
+        return new ErrorResponse(code, message, path, retryAfter);
     }
 }

@@ -1,11 +1,14 @@
 package com.aviationzone.infrastructure.aviationapi;
 
+import com.aviationzone.domain.exception.UpstreamRateLimitedException;
+import com.aviationzone.domain.exception.UpstreamUnavailableException;
 import com.aviationzone.domain.model.Airport;
 import com.aviationzone.domain.model.AirportLookupPayload;
 import com.aviationzone.domain.model.ChartEntry;
 import com.aviationzone.domain.model.ChartsBundle;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.HttpHeaders;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -26,13 +29,43 @@ public final class AviationApiJsonParser {
 
     public Optional<AirportLookupPayload> parseFullResponse(String jsonBody, String requestedIcao)
             throws IOException {
-        JsonNode root = objectMapper.readTree(jsonBody);
+        return parseFullResponse(objectMapper.readTree(jsonBody), requestedIcao);
+    }
+
+    public Optional<AirportLookupPayload> parseFullResponse(JsonNode root, String requestedIcao) {
         Optional<Airport> airport = parseAirportNode(root, requestedIcao);
         ChartsBundle charts = parseChartsNode(root.path("charts"));
         if (airport.isEmpty()) {
             return Optional.empty();
         }
         return Optional.of(new AirportLookupPayload(airport.get(), charts));
+    }
+
+    public boolean isErrorEnvelope(JsonNode root) {
+        return root.isObject()
+                && root.has("status")
+                && "error".equalsIgnoreCase(root.path("status").asText());
+    }
+
+    /**
+     * Handles AviationAPI-style {@code status: "error"} payloads. Not found → empty; 429 / other → throw.
+     */
+    public Optional<AirportLookupPayload> resolveErrorEnvelope(JsonNode root, HttpHeaders responseHeaders) {
+        String statusCode = root.path("status_code").asText("");
+        String message = root.path("message").asText("upstream error");
+        String lower = message.toLowerCase();
+
+        if ("404".equals(statusCode)
+                || lower.contains("not found")
+                || lower.contains("could not be found")) {
+            return Optional.empty();
+        }
+        if ("429".equals(statusCode)) {
+            throw new UpstreamRateLimitedException(
+                    root.path("message").asText("rate limited"),
+                    responseHeaders.getFirst(HttpHeaders.RETRY_AFTER));
+        }
+        throw new UpstreamUnavailableException(message);
     }
 
     Optional<Airport> parseAirportNode(JsonNode root, String requestedIcao) {

@@ -55,19 +55,7 @@ public class AviationApiAirportProvider implements AirportInformationProvider {
 
         try {
             ResponseEntity<String> response =
-                    restClient
-                            .get()
-                            .uri(path)
-                            .headers(
-                                    h -> {
-                                        if (StringUtils.hasText(cfg.getBearerToken())) {
-                                            h.setBearerAuth(cfg.getBearerToken().trim());
-                                        } else if (cfg.getApiKey() != null && !cfg.getApiKey().isBlank()) {
-                                            h.set(cfg.getApiKeyHeader(), cfg.getApiKey());
-                                        }
-                                    })
-                            .retrieve()
-                            .toEntity(String.class);
+                    restClient.get().uri(path).headers(h -> applyAuth(cfg, h)).retrieve().toEntity(String.class);
 
             String body = response.getBody();
             if (body == null) {
@@ -84,6 +72,27 @@ public class AviationApiAirportProvider implements AirportInformationProvider {
             log.warn("couldn't parse Aviation API body for {}", icao, ex);
             throw new UpstreamUnavailableException("Failed to parse Aviation API response", ex);
         }
+    }
+
+    private static void applyAuth(AviationApiProperties cfg, HttpHeaders h) {
+        if (StringUtils.hasText(cfg.getBearerToken())) {
+            h.setBearerAuth(cfg.getBearerToken().trim());
+        } else if (cfg.getApiKey() != null && !cfg.getApiKey().isBlank()) {
+            h.set(cfg.getApiKeyHeader(), cfg.getApiKey());
+        }
+    }
+
+    private Optional<AirportLookupPayload> parseBody(String body, String icao, HttpHeaders responseHeaders)
+            throws IOException {
+        JsonNode root = objectMapper.readTree(body);
+        if (parser.isErrorEnvelope(root)) {
+            return parser.resolveErrorEnvelope(root, responseHeaders);
+        }
+        Optional<AirportLookupPayload> out = parser.parseFullResponse(root, icao);
+        if (out.isEmpty()) {
+            log.warn("parsed JSON but no airport for {} — check response shape", icao);
+        }
+        return out;
     }
 
     private static String buildRequestUri(AviationApiProperties cfg, String icao) {
@@ -117,33 +126,6 @@ public class AviationApiAirportProvider implements AirportInformationProvider {
             throw new UpstreamTransientException("Aviation API returned " + code);
         }
         throw new UpstreamUnavailableException("Aviation API client error: HTTP " + code);
-    }
-
-    private Optional<AirportLookupPayload> parseBody(String body, String icao, HttpHeaders responseHeaders)
-            throws IOException {
-        JsonNode root = objectMapper.readTree(body);
-
-        if (root.isObject() && root.has("status") && "error".equalsIgnoreCase(root.path("status").asText())) {
-            String statusCode = root.path("status_code").asText("");
-            String message = root.path("message").asText("upstream error");
-            String lower = message.toLowerCase();
-
-            if ("404".equals(statusCode) || lower.contains("not found") || lower.contains("could not be found")) {
-                return Optional.empty();
-            }
-            if ("429".equals(statusCode)) {
-                throw new UpstreamRateLimitedException(
-                        root.path("message").asText("rate limited"),
-                        responseHeaders.getFirst(HttpHeaders.RETRY_AFTER));
-            }
-            throw new UpstreamUnavailableException(message);
-        }
-
-        Optional<AirportLookupPayload> out = parser.parseFullResponse(body, icao);
-        if (out.isEmpty()) {
-            log.warn("parsed JSON but no airport for {} — check response shape", icao);
-        }
-        return out;
     }
 
     @SuppressWarnings("unused")
